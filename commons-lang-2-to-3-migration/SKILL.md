@@ -24,10 +24,38 @@ carries an unfixed advisory (GHSA-j288-q9x7-2f5v / CVE-2025-48924), so core is r
 [jenkinsci/jenkins#26105](https://github.com/jenkinsci/jenkins/pull/26105)). Plugins have to stop
 consuming it first — by moving to plain Java or to the `commons-lang3-api` library plugin.
 
-This skill runs the whole migration for one plugin unattended: survey → decide → edit → build →
-fork → PR → watch CI → fix. Work in the plugin checkout the user names, or the current directory.
+This skill runs the whole migration for one plugin unattended: sync → survey → decide → edit →
+build → fork → PR → watch CI → fix. Work in the plugin checkout the user names, or the current
+directory.
 
-## Step 1 — Survey
+## Step 1 — Sync the checkout, then branch from the remote
+
+**Do this before anything else.** Local clones go stale, and a survey of stale code produces a PR
+that is either redundant or unmergeable. `global-build-stats-plugin#118` was opened against a local
+`master` that predated the upstream commit which had already removed the import; it landed
+conflicting and was closed. The local default branch may also still be `master` after the remote
+was renamed to `main`.
+
+Never survey or branch from the local default branch. Branch from the **remote** tip:
+
+```sh
+git status --porcelain                       # must be empty -- stop and report if not
+git fetch origin --prune
+git remote set-head origin --auto            # refresh after a master -> main rename
+
+DEFAULT=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name) ||
+DEFAULT=$(git symbolic-ref --short refs/remotes/origin/HEAD | cut -d/ -f2-)
+
+git switch -c commons-lang3 "origin/$DEFAULT"
+```
+
+That single `git switch` makes the state of the local default branch irrelevant. Remember
+`$DEFAULT` — step 9 needs it for `gh pr create --base`.
+
+If a `commons-lang3` branch already exists from an earlier attempt, delete it (`git branch -D`) and
+recreate it from `origin/$DEFAULT` rather than reusing it.
+
+## Step 2 — Survey
 
 ```sh
 scripts/survey-commons-lang.sh          # from the plugin checkout
@@ -35,10 +63,13 @@ scripts/survey-commons-lang.sh          # from the plugin checkout
 
 It prints every `org.apache.commons.lang.*` symbol with its call-site count and a main/test split,
 whether `commons-lang3-api` / `commons-text-api` are already declared, the parent POM version, and
-a recommended strategy. Exit code 1 means nothing to do — say so and stop.
+a recommended strategy.
+
+**Exit code 1 means nothing to do.** After step 1 that is a real answer, not a bug: someone else
+migrated the plugin already. Say so and stop — do not open a PR.
 
 It separately reports two categories that an import-only rename silently misses, because neither
-has an `import` line and neither is visible to the enforcer rule in step 5:
+has an `import` line and neither is visible to the enforcer rule in step 6:
 
 - **fully-qualified references inside `.java` files**, e.g.
   `org.apache.commons.lang.exception.ExceptionUtils.getStackTrace(t)` written inline;
@@ -47,7 +78,7 @@ has an `import` line and neither is visible to the enforcer rule in step 5:
 
 Both print with `!!` markers. Treat them as required work, not warnings.
 
-## Step 2 — Choose the strategy
+## Step 3 — Choose the strategy
 
 ```
 Rewrite in plain Java and add NO dependency when the usages are:
@@ -78,7 +109,7 @@ Hybrid: rewrite src/main natively but keep lang3 in tests with <scope>test</scop
 A plugin can mix these — native for the trivial call sites, `commons-lang3-api` for the two that
 need it. Prefer one coherent story per plugin over a per-file coin flip.
 
-## Step 3 — Edit the sources
+## Step 4 — Edit the sources
 
 Apply the replacements in `references/api-mapping.md`. It has the full old→new table with the
 semantic caveat for each row and the verbatim before/after hunks from the campaign PRs for the
@@ -103,7 +134,7 @@ what `amazon-ecr-plugin` ended up with:
 After editing: delete imports that are now unused, and remove the blank line each one leaves
 behind. Several campaign PRs shipped stray blank lines and broken indentation — don't add to that.
 
-## Step 4 — Edit pom.xml
+## Step 5 — Edit pom.xml
 
 Follow `references/pom-recipes.md`. In short: the dependency is versionless because the Jenkins
 plugin BOM manages it, and it is always the `commons-lang3-api` **plugin**, never
@@ -120,7 +151,7 @@ Multi-module plugins get the dependency in **each module that needs it**, not th
 (`pipeline-model-definition#812`). Match the surrounding indentation and keep the `<dependencies>`
 list in whatever order it already uses.
 
-## Step 5 — Turn on the enforcer ban
+## Step 6 — Turn on the enforcer ban
 
 Add to `<properties>` so the plugin cannot regress:
 
@@ -139,7 +170,7 @@ Do not hardcode a version — resolve it. If the bump drags in unrelated failure
 fixable within this change, revert the bump, drop the property, and note in the PR body that the
 enforcer flag was left off.
 
-## Step 6 — Build locally
+## Step 7 — Build locally
 
 ```sh
 mvn -B -ntp -DskipTests compile     # fast loop: enforcer runs at process-sources
@@ -149,7 +180,7 @@ mvn -B -ntp clean verify            # the real gate, before opening the PR
 If `spotless.check.skip` is `false` in the pom, run `mvn -B -ntp spotless:apply` before the final
 verify. Do not open a PR until `clean verify` is green.
 
-## Step 7 — Prove the migration is complete
+## Step 8 — Prove the migration is complete
 
 **A green build is not evidence that the migration is done.** The enforcer rule only inspects
 `import` statements, so fully-qualified references pass it. `amazon-ecr-plugin#222` merged with the
@@ -176,11 +207,12 @@ git diff --stat
 ```
 
 Every bullet in the PR body must correspond to a hunk in that diff. If a change you described did
-not land, go back to step 3 — do not soften the wording to match the diff.
+not land, go back to step 4 — do not soften the wording to match the diff.
 
-## Step 8 — Fork, branch, push, PR
+## Step 9 — Fork, push, PR
 
-Never assume a GitHub account — resolve the authenticated one:
+You are already on `commons-lang3`, branched from `origin/$DEFAULT` in step 1. Never assume a
+GitHub account — resolve the authenticated one:
 
 ```sh
 ACCOUNT=$(gh api user --jq .login)                              # never hardcode an account
@@ -191,15 +223,26 @@ gh repo fork "$SLUG" --clone=false --remote=false               # no-op if the f
 git remote get-url fork >/dev/null 2>&1 ||
     git remote add fork "https://github.com/$ACCOUNT/$REPO.git"
 
-git switch -c commons-lang3
 git commit -am "<title>"
 git push -u fork commons-lang3
-gh pr create --repo "$SLUG" --head "$ACCOUNT:commons-lang3" \
+gh pr create --repo "$SLUG" --base "$DEFAULT" --head "$ACCOUNT:commons-lang3" \
     --title "<title>" --body-file /tmp/pr-body.md
 ```
 
+Pass `--base "$DEFAULT"` explicitly — a fork created earlier can carry a stale default branch, and
+`gh` would target that.
+
 Commit message = the PR title. One commit is enough; do not split the pom change from the source
 change.
+
+After creating it, confirm the PR is actually mergeable rather than assuming:
+
+```sh
+gh pr view <n> --repo "$SLUG" --json mergeable,mergeStateStatus
+```
+
+`CONFLICTING` means the branch point was wrong — go back to step 1, re-fetch, and rebuild the
+branch on the current `origin/$DEFAULT`.
 
 Title, by strategy (these are the campaign's own titles — reuse them, they become changelog
 entries):
@@ -215,7 +258,7 @@ Body: fill in `assets/pr-body.md`. It carries the Jenkins submitter checklist an
 disclosure line — **do not remove or soften the disclosure, and do not claim a human reviewed the
 change** when this skill ran unattended.
 
-## Step 9 — Watch CI and fix
+## Step 10 — Watch CI and fix
 
 ```sh
 gh pr checks --watch --repo "$SLUG" <pr-number>
@@ -234,7 +277,13 @@ thrashing. If the failure is a known flake (the triage skill reports this), re-r
 
 ## Gotchas
 
-These are the things that compile fine and break at runtime.
+- **A local checkout is guilty until proven current.** These clones can be months or years behind,
+  and the remote may have been renamed `master` → `main` since. Surveying stale code yields a PR
+  that duplicates work already merged and conflicts on arrival —
+  `global-build-stats-plugin#118` was closed for exactly that. Step 1 is not optional, and
+  `git switch -c commons-lang3 origin/$DEFAULT` is what makes the local branch's state irrelevant.
+
+The rest of these compile fine and break at runtime.
 
 - **`StringUtils.split(s)` splits on any whitespace and collapses runs.** The rewrite is
   `s.split("\\s+")`, not `s.split(" ")`. And `String.split` takes a **regex** — escape a separator
@@ -261,7 +310,7 @@ These are the things that compile fine and break at runtime.
   (`org.apache.commons.lang.exception.ExceptionUtils.getStackTrace(t)`), and anything in `.groovy`,
   `.jelly`, `.template` or `.properties`. `ban-commons-lang-2.skip=false` plus a green build
   therefore proves nothing on its own — this is exactly how `amazon-ecr-plugin#222` shipped
-  incomplete. Step 1 finds both; step 7 re-checks before you commit.
+  incomplete. Step 2 finds both; step 8 re-checks before you commit.
 - **`StringUtils.isEmpty(System.getProperty(x))`** usually wants `SystemProperties.getBoolean` or
   `Boolean.getBoolean` instead of a literal translation (jglick, `workflow-cps#1066`).
 - **Don't blindly expand null checks.** If `isBlank(field)` is really asking "was this ever

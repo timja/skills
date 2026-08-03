@@ -56,6 +56,31 @@ git rev-parse --is-inside-work-tree >/dev/null 2>&1 || {
 
 PLUGIN=$(basename "$ROOT")
 
+# ------------------------------------------------------------- freshness -----
+# Never fetch here (read-only, and a fetch can hang); just report what git already knows,
+# so a survey of a stale checkout cannot pass unnoticed.
+DEFAULT_BRANCH=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | cut -d/ -f2- || true)
+BEHIND=""
+STALE_NOTE=""
+if [ -n "$DEFAULT_BRANCH" ]; then
+    BEHIND=$(git rev-list --count "HEAD..origin/$DEFAULT_BRANCH" 2>/dev/null || echo "")
+    [ "${BEHIND:-0}" -gt 0 ] 2>/dev/null &&
+        STALE_NOTE="HEAD is $BEHIND commit(s) behind origin/$DEFAULT_BRANCH"
+else
+    STALE_NOTE="cannot determine the remote default branch (run: git remote set-head origin --auto)"
+fi
+FETCH_AGE_DAYS=""
+if [ -f "$(git rev-parse --git-dir)/FETCH_HEAD" ]; then
+    FETCH_EPOCH=$(stat -f %m "$(git rev-parse --git-dir)/FETCH_HEAD" 2>/dev/null ||
+                  stat -c %Y "$(git rev-parse --git-dir)/FETCH_HEAD" 2>/dev/null || echo "")
+    NOW=$(date +%s)
+    [ -n "$FETCH_EPOCH" ] && FETCH_AGE_DAYS=$(( (NOW - FETCH_EPOCH) / 86400 ))
+else
+    STALE_NOTE="${STALE_NOTE:+$STALE_NOTE; }never fetched in this clone"
+fi
+[ -n "${FETCH_AGE_DAYS:-}" ] && [ "$FETCH_AGE_DAYS" -gt 1 ] &&
+    STALE_NOTE="${STALE_NOTE:+$STALE_NOTE; }last fetch was $FETCH_AGE_DAYS day(s) ago"
+
 # ---------------------------------------------------------------- pom facts ---
 pom_all() { find . -name pom.xml -not -path '*/target/*' -not -path '*/work/*' 2>/dev/null; }
 
@@ -165,8 +190,10 @@ FILE_COUNT=$(printf '%s\n' $RAW | grep -c . || true)
 
 if [ "$TOTAL" -eq 0 ] && [ "$RES_COUNT" -eq 0 ] && [ "$FQ_COUNT" -eq 0 ]; then
     if [ "$FORMAT" = json ]; then
-        printf '{"plugin":"%s","usages":0,"recommendation":"none"}\n' "$PLUGIN"
+        printf '{"plugin":"%s","usages":0,"recommendation":"none","staleWarning":"%s"}\n' \
+            "$PLUGIN" "$STALE_NOTE"
     else
+        [ -n "$STALE_NOTE" ] && echo "!! CHECKOUT MAY BE STALE: $STALE_NOTE (fetch before trusting this)"
         echo "No org.apache.commons.lang.* usage in $PLUGIN -- nothing to migrate."
         [ "$BAN_PROP" = false ] || echo "Consider setting <ban-commons-lang-2.skip>false</ban-commons-lang-2.skip> to keep it that way."
     fi
@@ -268,7 +295,8 @@ if [ "$FORMAT" = json ]; then
         "$LANG3_API" "$TEXT_API" "$HAS_BOM"
     printf '"banProperty":"%s","files":%s,"mainSites":%s,"testSites":%s,"resourceHits":%s,' \
         "$BAN_PROP" "${FILE_COUNT:-0}" "$main_sites" "$test_sites" "$RES_COUNT"
-    printf '"fullyQualifiedJavaHits":%s,' "$FQ_COUNT"
+    printf '"fullyQualifiedJavaHits":%s,"defaultBranch":"%s","behind":"%s","staleWarning":"%s",' \
+        "$FQ_COUNT" "$DEFAULT_BRANCH" "$BEHIND" "$STALE_NOTE"
     printf '"strategy":"%s","needsCommonsText":%s,"symbols":[' \
         "$STRATEGY" "$([ "$need_text" -gt 0 ] && echo true || echo false)"
     printf '%s\n' "$CLASSIFIED" | awk -F'\t' 'NF >= 4 {
@@ -277,8 +305,17 @@ if [ "$FORMAT" = json ]; then
     exit 0
 fi
 
+if [ -n "$STALE_NOTE" ]; then
+    echo "!! CHECKOUT MAY BE STALE: $STALE_NOTE"
+    echo "!! Surveying stale code produces a redundant or conflicting PR. Sync first:"
+    echo "!!   git fetch origin --prune && git remote set-head origin --auto"
+    echo "!!   git switch -c commons-lang3 \"origin/\$(git symbolic-ref --short refs/remotes/origin/HEAD | cut -d/ -f2-)\""
+    echo
+fi
+
 echo "Commons Lang 2 survey: $PLUGIN"
 echo "  checkout : $ROOT"
+echo "  branch   : $(git branch --show-current 2>/dev/null || echo '<detached>')${DEFAULT_BRANCH:+   (remote default: $DEFAULT_BRANCH${BEHIND:+, HEAD behind by $BEHIND})}"
 echo "  parent   : ${PARENT:-<none>}   (supports ban-commons-lang-2.skip: $ENFORCER_OK)"
 echo "  declared : commons-lang3-api=$LANG3_API  commons-text-api=$TEXT_API  jenkins BOM=$HAS_BOM"
 echo "  ban-commons-lang-2.skip: $BAN_PROP"
