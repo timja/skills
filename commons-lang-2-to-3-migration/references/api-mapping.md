@@ -105,6 +105,19 @@ Read the **Caveat** column. Several of these are not behaviour-preserving if tra
 
 Requires `io.jenkins.plugins:commons-lang3-api` — see `pom-recipes.md`.
 
+**Rename references, not just imports.** A fully-qualified call site has no import line, so it
+survives an import-only rename *and* the `ban-commons-lang-2` enforcer rule. Either qualify it with
+`lang3`, or add the import and shorten the call — the latter is what `amazon-ecr-plugin` landed on
+after a reviewer caught the miss post-merge:
+
+```java
+ import org.apache.commons.lang3.StringUtils;
++import org.apache.commons.lang3.exception.ExceptionUtils;
+...
+-            String fullStackTrace = org.apache.commons.lang.exception.ExceptionUtils.getStackTrace(new Throwable());
++            String fullStackTrace = ExceptionUtils.getStackTrace(new Throwable());
+```
+
 | Lang 2 | Lang 3 |
 |---|---|
 | `org.apache.commons.lang.StringUtils` | `org.apache.commons.lang3.StringUtils` |
@@ -126,6 +139,7 @@ API changes that come with the rename:
 | Change | Detail |
 |---|---|
 | `ExceptionUtils.getFullStackTrace(..)` | renamed to `getStackTrace(..)` |
+| `ExceptionUtils.getStackTrace(..)` | **unchanged** — same name and behaviour in lang3. It is only `getFullStackTrace` that was renamed, so do not "fix" this one into something else |
 | `ClassUtils.getAllInterfaces(t)` | returns `List<Class<?>>` in lang3 — **drop the `(List<Class>)` cast** (`scm-api#340`) |
 | `ObjectUtils.equals` | gone — use `Objects.equals` |
 | `NullArgumentException` | gone — use `NullPointerException` |

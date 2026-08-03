@@ -72,6 +72,10 @@ a short bullet list, e.g.
 DO NOT:
   - remove or soften the AI-assistance disclosure;
   - claim a human reviewed the change when this ran unattended;
-  - tick the tests checkbox unless tests were actually added.
+  - tick the tests checkbox unless tests were actually added;
+  - describe a change that is not in `git diff`. Check every bullet against the
+    diff before creating the PR. amazon-ecr-plugin#222 claimed it had moved two
+    fully-qualified ExceptionUtils calls; the diff only touched an import line,
+    and a reviewer caught it after merge.
 Delete this comment block before submitting.
 -->

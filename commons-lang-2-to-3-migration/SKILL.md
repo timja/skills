@@ -37,10 +37,15 @@ It prints every `org.apache.commons.lang.*` symbol with its call-site count and 
 whether `commons-lang3-api` / `commons-text-api` are already declared, the parent POM version, and
 a recommended strategy. Exit code 1 means nothing to do — say so and stop.
 
-It also greps `.jelly`, `.groovy`, `.template`, `.properties` and `.jelly`-adjacent resources for
-fully-qualified `org.apache.commons.lang.` strings. **Those matter**: `email-ext-plugin#630` had to
-patch `groovy-html.template`, and neither the OpenRewrite recipe nor the enforcer rule below sees
-them, because both only look at Java `import` statements.
+It separately reports two categories that an import-only rename silently misses, because neither
+has an `import` line and neither is visible to the enforcer rule in step 5:
+
+- **fully-qualified references inside `.java` files**, e.g.
+  `org.apache.commons.lang.exception.ExceptionUtils.getStackTrace(t)` written inline;
+- **references in resources** — `.jelly`, `.groovy`, `.template`, `.properties`
+  (`email-ext-plugin#630` had to patch `groovy-html.template`).
+
+Both print with `!!` markers. Treat them as required work, not warnings.
 
 ## Step 2 — Choose the strategy
 
@@ -78,6 +83,22 @@ need it. Prefer one coherent story per plugin over a per-file coin flip.
 Apply the replacements in `references/api-mapping.md`. It has the full old→new table with the
 semantic caveat for each row and the verbatim before/after hunks from the campaign PRs for the
 non-obvious ones.
+
+**Rewrite every reference, not every import.** Renaming `import` lines is the easy half. Also fix:
+
+- fully-qualified call sites in `.java` files, which have no import at all;
+- fully-qualified references in resources.
+
+Either replace the fully-qualified name in place, or add a `lang3` import and shorten the call —
+what `amazon-ecr-plugin` ended up with:
+
+```java
+ import org.apache.commons.lang3.StringUtils;
++import org.apache.commons.lang3.exception.ExceptionUtils;
+...
+-    String fullStackTrace = org.apache.commons.lang.exception.ExceptionUtils.getStackTrace(new Throwable());
++    String fullStackTrace = ExceptionUtils.getStackTrace(new Throwable());
+```
 
 After editing: delete imports that are now unused, and remove the blank line each one leaves
 behind. Several campaign PRs shipped stray blank lines and broken indentation — don't add to that.
@@ -128,7 +149,36 @@ mvn -B -ntp clean verify            # the real gate, before opening the PR
 If `spotless.check.skip` is `false` in the pom, run `mvn -B -ntp spotless:apply` before the final
 verify. Do not open a PR until `clean verify` is green.
 
-## Step 7 — Fork, branch, push, PR
+## Step 7 — Prove the migration is complete
+
+**A green build is not evidence that the migration is done.** The enforcer rule only inspects
+`import` statements, so fully-qualified references pass it. `amazon-ecr-plugin#222` merged with the
+rule enabled, the build green, and two live
+`org.apache.commons.lang.exception.ExceptionUtils.getStackTrace(...)` calls still in the source —
+found by a reviewer, fixed in a follow-up commit. Do not repeat that.
+
+Re-run the survey. It must exit 1:
+
+```sh
+scripts/survey-commons-lang.sh; [ $? -eq 1 ] || echo "STILL HAS COMMONS LANG 2 USAGE"
+```
+
+or directly:
+
+```sh
+git grep -n 'org\.apache\.commons\.lang\.' -- src   # must print nothing
+```
+
+Then check the diff against what you are about to claim:
+
+```sh
+git diff --stat
+```
+
+Every bullet in the PR body must correspond to a hunk in that diff. If a change you described did
+not land, go back to step 3 — do not soften the wording to match the diff.
+
+## Step 8 — Fork, branch, push, PR
 
 Never assume a GitHub account — resolve the authenticated one:
 
@@ -165,7 +215,7 @@ Body: fill in `assets/pr-body.md`. It carries the Jenkins submitter checklist an
 disclosure line — **do not remove or soften the disclosure, and do not claim a human reviewed the
 change** when this skill ran unattended.
 
-## Step 8 — Watch CI and fix
+## Step 9 — Watch CI and fix
 
 ```sh
 gh pr checks --watch --repo "$SLUG" <pr-number>
@@ -206,8 +256,12 @@ These are the things that compile fine and break at runtime.
   `commons-text-api`, `configuration-as-code` and other optional plugin dependencies —
   `matrix-auth#178` was misled by exactly this. If you use lang3, declare `commons-lang3-api`
   explicitly.
-- **The enforcer only scans Java imports.** Fully-qualified references in `.groovy`, `.jelly` and
-  `.template` resources pass it. Step 1 greps for them; act on what it finds.
+- **The enforcer only scans `import` statements — in `.java` files.** Two whole categories slip
+  through it: fully-qualified references written inline in Java
+  (`org.apache.commons.lang.exception.ExceptionUtils.getStackTrace(t)`), and anything in `.groovy`,
+  `.jelly`, `.template` or `.properties`. `ban-commons-lang-2.skip=false` plus a green build
+  therefore proves nothing on its own — this is exactly how `amazon-ecr-plugin#222` shipped
+  incomplete. Step 1 finds both; step 7 re-checks before you commit.
 - **`StringUtils.isEmpty(System.getProperty(x))`** usually wants `SystemProperties.getBoolean` or
   `Boolean.getBoolean` instead of a literal translation (jglick, `workflow-cps#1066`).
 - **Don't blindly expand null checks.** If `isBlank(field)` is really asking "was this ever

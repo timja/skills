@@ -105,7 +105,7 @@ SYMBOLS=$(
 RAW=$(git grep -l -E 'org\.apache\.commons\.lang\.[A-Za-z]' -- '*.java' 2>/dev/null || true)
 
 TMP=$(mktemp) || exit 2
-trap 'rm -f "$TMP" "$TMP.res"' EXIT
+trap 'rm -f "$TMP" "$TMP.res" "$TMP.fq"' EXIT
 
 for f in $RAW; do
     scope=main
@@ -147,6 +147,12 @@ for f in $RAW; do
         done
 done
 
+# ---------------------------------- fully-qualified references inside Java ---
+# These carry no import line, so a rename that only rewrites imports misses them --
+# and the ban-commons-lang-2 enforcer rule cannot see them either.
+git grep -n -E 'org\.apache\.commons\.lang\.[a-zA-Z]' -- '*.java' 2>/dev/null |
+    grep -v -E '^[^:]*:[0-9]+:[[:space:]]*import[[:space:]]' >"$TMP.fq" || true
+
 # ------------------------------------------------------- non-Java resources ---
 git grep -n -E 'org\.apache\.commons\.lang\.[A-Za-z]' -- \
     '*.groovy' '*.jelly' '*.template' '*.properties' '*.xml' '*.js' '*.html' 2>/dev/null |
@@ -154,9 +160,10 @@ git grep -n -E 'org\.apache\.commons\.lang\.[A-Za-z]' -- \
 
 TOTAL=$(awk -F'\t' '{s += $3} END {print s + 0}' "$TMP" 2>/dev/null || echo 0)
 RES_COUNT=$(wc -l <"$TMP.res" | tr -d ' ')
+FQ_COUNT=$(wc -l <"$TMP.fq" | tr -d ' ')
 FILE_COUNT=$(printf '%s\n' $RAW | grep -c . || true)
 
-if [ "$TOTAL" -eq 0 ] && [ "$RES_COUNT" -eq 0 ]; then
+if [ "$TOTAL" -eq 0 ] && [ "$RES_COUNT" -eq 0 ] && [ "$FQ_COUNT" -eq 0 ]; then
     if [ "$FORMAT" = json ]; then
         printf '{"plugin":"%s","usages":0,"recommendation":"none"}\n' "$PLUGIN"
     else
@@ -261,6 +268,7 @@ if [ "$FORMAT" = json ]; then
         "$LANG3_API" "$TEXT_API" "$HAS_BOM"
     printf '"banProperty":"%s","files":%s,"mainSites":%s,"testSites":%s,"resourceHits":%s,' \
         "$BAN_PROP" "${FILE_COUNT:-0}" "$main_sites" "$test_sites" "$RES_COUNT"
+    printf '"fullyQualifiedJavaHits":%s,' "$FQ_COUNT"
     printf '"strategy":"%s","needsCommonsText":%s,"symbols":[' \
         "$STRATEGY" "$([ "$need_text" -gt 0 ] && echo true || echo false)"
     printf '%s\n' "$CLASSIFIED" | awk -F'\t' 'NF >= 4 {
@@ -283,9 +291,20 @@ printf '%s\n' "$CLASSIFIED" | awk -F'\t' -v max="$MAX_ROWS" 'NF >= 4 {
 } END { if (extra) printf "  ... and %d more symbol(s); re-run with --max-rows\n", extra }'
 
 echo
+if [ "$FQ_COUNT" -gt 0 ]; then
+    echo "!! FULLY-QUALIFIED references inside .java files ($FQ_COUNT) -- these have NO import line,"
+    echo "!! so an import-only rename misses them AND the ban-commons-lang-2 enforcer rule cannot"
+    echo "!! see them. The build will go green with these still present. Fix each one by hand:"
+    head -20 "$TMP.fq" | sed 's/^/  /'
+    [ "$FQ_COUNT" -gt 20 ] && echo "  ... and $((FQ_COUNT - 20)) more"
+else
+    echo "Fully-qualified references in .java files: none."
+fi
+
+echo
 if [ "$RES_COUNT" -gt 0 ]; then
-    echo "Fully-qualified references in NON-JAVA resources ($RES_COUNT) -- the enforcer rule cannot"
-    echo "see these, so they must be fixed by hand:"
+    echo "!! References in NON-JAVA resources ($RES_COUNT) -- also invisible to the enforcer rule,"
+    echo "!! also must be fixed by hand:"
     head -20 "$TMP.res" | sed 's/^/  /'
     [ "$RES_COUNT" -gt 20 ] && echo "  ... and $((RES_COUNT - 20)) more"
 else
