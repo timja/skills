@@ -8,8 +8,10 @@ Agent Skills for working on Jenkins plugins, following the
 |---|---|
 | [`commons-lang-2-to-3-migration`](commons-lang-2-to-3-migration/) | Migrates a Jenkins plugin off Apache Commons Lang 2 to the Java Platform, `commons-lang3-api` or `commons-text-api`; verifies with a local Maven build, opens a PR from a fork, and watches CI to green. |
 | [`jenkins-build-failure-triage`](jenkins-build-failure-triage/) | Diagnoses a failing Jenkins build via the [`mcp-server`](https://plugins.jenkins.io/mcp-server/) plugin — build result, failing tests, error lines and static-analysis warnings, without dumping the console log. |
+| [`jenkins-usage-in-plugins`](jenkins-usage-in-plugins/) | Scans every plugin in the update centre for usage of a class, package, method or field with [`usage-in-plugins`](https://github.com/jenkinsci/usage-in-plugins) — locally or on a remote host over SSH — and summarises which plugins are affected. |
 
-The first delegates to the second when a `ci.jenkins.io` check goes red.
+The first delegates to the second when a `ci.jenkins.io` check goes red, and to the third to find
+the plugins a campaign still has to cover.
 
 ## Installing
 
@@ -20,6 +22,7 @@ Symlink the skills you want into your agent's skills directory.
 mkdir -p ~/.claude/skills
 ln -s "$PWD/commons-lang-2-to-3-migration" ~/.claude/skills/
 ln -s "$PWD/jenkins-build-failure-triage"  ~/.claude/skills/
+ln -s "$PWD/jenkins-usage-in-plugins"      ~/.claude/skills/
 
 # Claude Code, project scope
 ln -s "$PWD/jenkins-build-failure-triage" <project>/.claude/skills/
@@ -43,6 +46,18 @@ No skill in this repository contains a credential, and none should.
 
 `commons-lang-2-to-3-migration` needs `git`, Maven, a JDK, and `gh` authenticated with permission
 to fork. It resolves the GitHub account from `gh api user` rather than assuming one.
+
+`jenkins-usage-in-plugins` needs a [`usage-in-plugins`](https://github.com/jenkinsci/usage-in-plugins)
+checkout with the shaded jar built, on whichever machine runs the scan:
+
+```sh
+git clone https://github.com/jenkinsci/usage-in-plugins ~/usage-in-plugins
+cd ~/usage-in-plugins && mvn -q clean package     # target/*-jar-with-dependencies.jar
+```
+
+A full scan pulls roughly 6 GB of plugins into `work/` and takes about an hour, so it is usually
+worth pointing at a server: `scripts/uip.sh run --host myserver --classes patterns.txt`. That needs
+key-based SSH; the tool itself runs there, and only the JSON reports come back.
 
 ## Context
 

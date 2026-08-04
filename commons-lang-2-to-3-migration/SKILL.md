@@ -28,6 +28,9 @@ This skill runs the whole migration for one plugin unattended: sync → survey �
 build → fork → PR → watch CI → fix. Work in the plugin checkout the user names, or the current
 directory.
 
+To find *which* plugins still consume Lang 2 — a candidate list for the campaign rather than one
+migration — use the `jenkins-usage-in-plugins` skill with the pattern `org.apache.commons.lang.*`.
+
 ## Step 1 — Sync the checkout, then branch from the remote
 
 **Do this before anything else.** Local clones go stale, and a survey of stale code produces a PR
