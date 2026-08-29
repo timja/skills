@@ -9,6 +9,8 @@ Agent Skills for working on Jenkins plugins, following the
 | [`commons-lang-2-to-3-migration`](commons-lang-2-to-3-migration/) | Migrates a Jenkins plugin off Apache Commons Lang 2 to the Java Platform, `commons-lang3-api` or `commons-text-api`; verifies with a local Maven build, opens a PR from a fork, and watches CI to green. |
 | [`jenkins-build-failure-triage`](jenkins-build-failure-triage/) | Diagnoses a failing Jenkins build via the [`mcp-server`](https://plugins.jenkins.io/mcp-server/) plugin — build result, failing tests, error lines and static-analysis warnings, without dumping the console log. |
 | [`jenkins-usage-in-plugins`](jenkins-usage-in-plugins/) | Scans every plugin in the update centre for usage of a class, package, method or field with [`usage-in-plugins`](https://github.com/jenkinsci/usage-in-plugins) — locally or on a remote host over SSH — and summarises which plugins are affected. |
+| [`add-jenkins-plugin-to-bom`](add-jenkins-plugin-to-bom/) | Adds a plugin to [`jenkinsci/bom`](https://github.com/jenkinsci/bom) — resolves the exact GAV from the update centre, checks it against the inclusion criteria, and inserts the two sorted dependency entries. Stops at the pom edits. |
+| [`enable-jenkins-plugin-cd`](enable-jenkins-plugin-cd/) | Turns on [JEP-229](https://github.com/jenkinsci/jep/blob/master/jep/229/README.adoc) continuous delivery — `cd.yaml`, incrementals in `.mvn/`, a generated `${changelist}` version, and the `cd: enabled` change for [`repository-permissions-updater`](https://github.com/jenkins-infra/repository-permissions-updater). Stops at the edits on a branch. |
 
 The first delegates to the second when a `ci.jenkins.io` check goes red, and to the third to find
 the plugins a campaign still has to cover.
@@ -23,6 +25,8 @@ mkdir -p ~/.claude/skills
 ln -s "$PWD/commons-lang-2-to-3-migration" ~/.claude/skills/
 ln -s "$PWD/jenkins-build-failure-triage"  ~/.claude/skills/
 ln -s "$PWD/jenkins-usage-in-plugins"      ~/.claude/skills/
+ln -s "$PWD/add-jenkins-plugin-to-bom"     ~/.claude/skills/
+ln -s "$PWD/enable-jenkins-plugin-cd"      ~/.claude/skills/
 
 # Claude Code, project scope
 ln -s "$PWD/jenkins-build-failure-triage" <project>/.claude/skills/
@@ -46,6 +50,17 @@ No skill in this repository contains a credential, and none should.
 
 `commons-lang-2-to-3-migration` needs `git`, Maven, a JDK, and `gh` authenticated with permission
 to fork. It resolves the GitHub account from `gh api user` rather than assuming one.
+
+`add-jenkins-plugin-to-bom` needs only a [`jenkinsci/bom`](https://github.com/jenkinsci/bom)
+checkout and network access to `plugins.jenkins.io` / `updates.jenkins.io`. It caches the 23 MB
+update-centre version index under `$TMPDIR` for a day, and only fetches it when a plugin might need
+an LTS-line pin.
+
+`enable-jenkins-plugin-cd` needs `git`, Maven and a JDK 17+ in the plugin checkout. A
+[`repository-permissions-updater`](https://github.com/jenkins-infra/repository-permissions-updater)
+checkout is optional: `scripts/cd-status.py` looks for one beside the plugin, falls back to reading
+the permissions file over HTTPS, and skips the lookup entirely with `--offline`. It reads the
+permissions file and never writes to that checkout.
 
 `jenkins-usage-in-plugins` needs a [`usage-in-plugins`](https://github.com/jenkinsci/usage-in-plugins)
 checkout with the shaded jar built, on whichever machine runs the scan:

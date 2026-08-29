@@ -154,6 +154,22 @@ Multi-module plugins get the dependency in **each module that needs it**, not th
 (`pipeline-model-definition#812`). Match the surrounding indentation and keep the `<dependencies>`
 list in whatever order it already uses.
 
+### Never bundle the library — bump the plugin instead
+
+`org.apache.commons:commons-lang3` as a direct dependency is **not an acceptable fallback**, not
+even with an explicit version and not even when the enforcer happens to allow it on an old
+parent. Bundling shades the classes into that one plugin's HPI, so the JVM ends up with several
+copies at different versions instead of the single one `commons-lang3-api` provides — which is
+the whole reason the API plugin exists.
+
+An old baseline is the usual excuse for bundling; it is not a reason. If the plugin is too old
+for `commons-lang3-api`, **raise the parent POM and `jenkins.version`** until it is, exactly as
+in step 6. `gerrit-code-review-plugin#90` bundled `commons-lang3` 3.12.0 (an old release chosen
+only to satisfy `EnforceBytecodeVersion` on a Java 8 baseline) and had to be redone as a parent
+and baseline bump. If the bump is genuinely impossible — a hard dependency on a removed API, or a
+Jakarta migration too large for this change — then rewrite in plain Java per step 3 and say so in
+the PR. Do not bundle.
+
 ## Step 6 — Turn on the enforcer ban
 
 Add to `<properties>` so the plugin cannot regress:
