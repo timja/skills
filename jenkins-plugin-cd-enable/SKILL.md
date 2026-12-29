@@ -1,5 +1,5 @@
 ---
-name: enable-jenkins-plugin-cd
+name: jenkins-plugin-cd-enable
 description: >-
   Enables JEP-229 continuous delivery on a Jenkins plugin by adding .github/workflows/cd.yaml,
   setting up incrementals in .mvn/, converting pom.xml to a generated ${changelist} version,

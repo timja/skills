@@ -1,5 +1,5 @@
 ---
-name: add-jenkins-plugin-to-bom
+name: jenkins-plugin-bom-add
 description: >-
   Adds a plugin to the Jenkins plugin bill of materials (jenkinsci/bom) by resolving its exact
   groupId, artifactId and version from the update centre, checking it against the repository's

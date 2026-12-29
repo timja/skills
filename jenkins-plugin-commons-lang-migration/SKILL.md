@@ -1,5 +1,5 @@
 ---
-name: commons-lang-2-to-3-migration
+name: jenkins-plugin-commons-lang-migration
 description: >-
   Migrates a Jenkins plugin off Apache Commons Lang 2 (org.apache.commons.lang.*) to the Java
   Platform, the commons-lang3-api plugin, or commons-text-api; verifies with a local Maven build,
