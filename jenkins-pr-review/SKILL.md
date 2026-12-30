@@ -12,7 +12,8 @@ description: >-
 license: MIT
 compatibility: >-
   Requires git and gh with read access to the repository, and key-based SSH to a build agent
-  (TRIAGE_SSH_HOST) with a JDK and Maven in ~/tools.
+  (TRIAGE_SSH_HOST) with a JDK and Maven in ~/tools. Reading failed ci.jenkins.io builds also needs
+  JENKINS_USER and JENKINS_API_TOKEN in the environment.
 metadata:
   author: jenkinsci
   version: "1.0"
@@ -45,6 +46,12 @@ gh pr checks <n>
   issue is often in the Jira-turned-GitHub tracker or named in the title (`JENKINS-12345`).
 - Note what reviewers have already said, so you don't repeat it, and check whether their points
   were addressed.
+- If a ci.jenkins.io check is red (`Jenkins`, `continuous-integration/jenkins/pr-head`), find out why
+  with the `jenkins-build-failure-triage` skill before running anything on the agent. It
+  authenticates with `JENKINS_USER` and `JENKINS_API_TOKEN`, which are normally exported in the
+  user's shell. Check that they are set without printing their values. Don't fetch the build's
+  `consoleText` with plain `curl`: anonymous requests only get a login page. For a red GitHub
+  Actions check, use `gh run view <run> --log-failed`.
 - Check out the pull request in a worktree, so the user's own branch is left alone:
 
   ```sh
